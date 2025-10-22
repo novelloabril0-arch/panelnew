@@ -1,0 +1,143 @@
+<script>
+  const defaultPins = [0, 2, 4, 5];
+  let usePost = false;
+
+  function log(msg, level = 'info') {
+    const el = document.getElementById('log');
+    const time = new Date().toLocaleTimeString();
+    const line = document.createElement('div');
+    line.textContent = `[${time}] ${msg}`;
+    if (level === 'error') line.style.color = '#f87171';
+    el.prepend(line);
+  }
+
+  function buildUrl(ip, tpl, pin, state) {
+    let path = tpl.replace('{pin}', encodeURIComponent(pin)).replace('{state}', encodeURIComponent(state));
+    if (!path.startsWith('/')) path = '/' + path;
+    return `http://${ip}${path}`;
+  }
+
+  async function sendCommand(pin, state) {
+    const ip = document.getElementById('espIp').value.trim();
+    const tpl = document.getElementById('endpointTpl').value;
+    const url = buildUrl(ip, tpl, pin, state);
+    try {
+      let res;
+      if (usePost) {
+        res = await fetch(url, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ pin, state })
+        });
+      } else {
+        res = await fetch(url);
+      }
+      const text = await res.text();
+      log(`-> ${url}  [HTTP ${res.status}] ${text}`);
+      return { ok: res.ok, status: res.status, text };
+    } catch (err) {
+      log(`ERROR ${err}`, 'error');
+      throw err;
+    }
+  }
+
+  function renderOutputs() {
+    const container = document.getElementById('outputs');
+    container.innerHTML = '';
+    defaultPins.forEach(pin => {
+      const el = document.createElement('div');
+      el.className = 'card';
+      el.style.padding = '12px';
+      el.style.display = 'flex';
+      el.style.flexDirection = 'column';
+      el.style.gap = '8px';
+
+      const head = document.createElement('div');
+      head.className = 'row';
+      head.style.justifyContent = 'space-between';
+      head.innerHTML = `<div style="font-weight:700">PIN ${pin}</div><div id="pin-${pin}-status" class="small" data-state="0">OFF</div>`;
+
+      const btn = document.createElement('button');
+      btn.textContent = 'Toggle';
+      btn.onclick = async () => {
+        btn.disabled = true;
+        const statusEl = document.getElementById(`pin-${pin}-status`);
+        const current = statusEl.dataset.state === '1' ? 1 : 0;
+        const newState = current ? 0 : 1;
+        try {
+          const r = await sendCommand(pin, newState);
+          if (r.ok) updatePinState(pin, newState);
+        } catch (e) { }
+        btn.disabled = false;
+      };
+
+      el.appendChild(head);
+      el.appendChild(btn);
+      container.appendChild(el);
+    });
+  }
+
+  function updatePinState(pin, state) {
+    const el = document.getElementById(`pin-${pin}-status`);
+    el.textContent = state ? 'ON' : 'OFF';
+    el.dataset.state = state;
+    el.className = state ? 'enabled' : 'small';
+  }
+
+  async function refreshStatus() {
+    const ip = document.getElementById('espIp').value.trim();
+    try {
+      const r = await fetch(`http://${ip}/status?nocache=${Date.now()}`);
+      const j = await r.json();
+      if (j.uptime) document.getElementById('uptime').textContent = j.uptime;
+      if (j.pins) {
+        Object.keys(j.pins).forEach(pin => {
+          updatePinState(pin, j.pins[pin]);
+        });
+      }
+      log('Estado actualizado desde /status');
+    } catch (e) {
+      log('No se pudo obtener estado: ' + e, 'error');
+    }
+  }
+
+  document.getElementById('btnPing').addEventListener('click', async () => {
+    const ip = document.getElementById('espIp').value.trim();
+    document.getElementById('ipShow').textContent = ip;
+    document.getElementById('connStatus').textContent = 'Conectando...';
+    try {
+      const tryUrls = [`http://${ip}/status`, `http://${ip}/`, `http://${ip}/health`];
+      let ok = false; let last = null;
+      for (const u of tryUrls) {
+        try {
+          const r = await fetch(u, { cache: 'no-store' });
+          const txt = await r.text();
+          last = `${u} [${r.status}] ${txt}`;
+          if (r.ok) {
+            ok = true;
+            document.getElementById('health').textContent = 'OK';
+            document.getElementById('health').className = 'status on';
+            break;
+          }
+        } catch (e) { last = e.toString(); }
+      }
+      document.getElementById('lastResp').textContent = last ? last.slice(0, 120) : '';
+      document.getElementById('connStatus').textContent = ok ? 'Conectado' : 'No responde';
+      if (!ok) document.getElementById('health').textContent = 'No responde';
+      log(`Ping -> ${ip} : ${last}`);
+    } catch (err) {
+      document.getElementById('connStatus').textContent = 'Error';
+      document.getElementById('health').textContent = 'Error';
+      log('Ping error: ' + err, 'error');
+    }
+  });
+
+  document.getElementById('btnRefresh').addEventListener('click', refreshStatus);
+
+  document.getElementById('btnUseGet').addEventListener('click', () => { usePost = false; log('Modo: GET'); });
+  document.getElementById('btnUsePost').addEventListener('click', () => { usePost = true; log('Modo: POST'); });
+
+  renderOutputs();
+  refreshStatus();
+  log('Panel listo. IP por defecto: 10.0.8.12');
+</script>
